@@ -71,6 +71,7 @@ final class BookingSummaryRenderer
 		];
 
 		$showEnquiry    = \in_array( \strtolower( (string) ( $a['show_enquiry'] ?? '1' ) ), [ '1', 'true', 'yes' ], true );
+		$includeFees    = self::includeFeesFromAtts( $a );
 		$storedFallbackLink = FallbackSettings::getLocalizedLinkText();
 		if ( $storedFallbackLink !== '' ) {
 			$enquiryDefault = $storedFallbackLink;
@@ -142,7 +143,8 @@ final class BookingSummaryRenderer
 							$slug,
 							$quote,
 							$syncPayload,
-							$taxNote
+							$taxNote,
+							$includeFees
 						);
 					}
 					self::renderAvailable(
@@ -156,7 +158,8 @@ final class BookingSummaryRenderer
 						$quote,
 						$rateStateMap,
 						$layout,
-						$searchFormDaterangeArgs
+						$searchFormDaterangeArgs,
+						$includeFees
 					);
 				}
 			}
@@ -184,6 +187,7 @@ final class BookingSummaryRenderer
 				'enquiry_label'    => \__( 'Enquiry', 'booking-engine-connector' ),
 				'daterange_format' => '',
 				'daterange_preset' => 'medium',
+				'include_fees'     => '',
 			],
 			$atts,
 			'bec_booking_summary'
@@ -217,10 +221,10 @@ final class BookingSummaryRenderer
 		echo '<div id="' . \esc_attr( $instanceId . '-root' ) . '" class="' . \esc_attr( $rootClasses ) . '" data-bec-booking-summary data-bec-post-id="' . (int) $postId . '" data-bec-bsummary-ui-state="' . \esc_attr( $uiState ) . '">';
 	}
 
-	private static function printSummaryHead( array $vm ): void {
+	private static function printSummaryHead( array $vm, bool $includeFees = false ): void {
 		echo '<header class="bec-booking-summary__head">';
 		echo '<span class="bec-booking-summary__title">' . \esc_html__( 'Summary', 'booking-engine-connector' ) . '</span>';
-		$headInner = self::getHeadPriceBlockInnerHtml( $vm );
+		$headInner = self::getHeadPriceBlockInnerHtml( $vm, $includeFees );
 		if ( $headInner !== '' ) {
 			echo '<div class="bec-booking-summary__head-price" data-bec-bsummary-head data-bec-bsummary-head-price>';
 			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
@@ -353,7 +357,8 @@ final class BookingSummaryRenderer
 		array $quote,
 		array $rateStateMap = [],
 		string $layoutPreset = '',
-		array $searchFormDaterangeArgs = []
+		array $searchFormDaterangeArgs = [],
+		bool $includeFees = false
 	): void {
 		if ( $layoutPreset === '' ) {
 			$layoutPreset = self::resolveLayoutPreset( $postId, $ctx );
@@ -376,7 +381,7 @@ final class BookingSummaryRenderer
 
 		$cur = (string) ( $vm['currency'] ?? '' );
 
-		self::printSummaryHead( $vm );
+		self::printSummaryHead( $vm, $includeFees );
 
 		$desktopSearchClass = 'bec-booking-summary__search--desktop';
 		if ( $isCompact ) {
@@ -809,10 +814,14 @@ final class BookingSummaryRenderer
 	/**
 	 * @param array<string, mixed> $vm
 	 */
-	public static function getHeadPriceBlockInnerHtml( array $vm ): string {
+	public static function getHeadPriceBlockInnerHtml( array $vm, bool $includeFees = false ): string {
 		$cur = (string) ( $vm['currency'] ?? '' );
 		$pn  = isset( $vm['per_night'] ) && is_numeric( $vm['per_night'] ) ? (float) $vm['per_night'] : null;
 		$tot = isset( $vm['total'] ) && is_numeric( $vm['total'] ) ? (float) $vm['total'] : null;
+		$nights = (int) ( $vm['nights'] ?? 0 );
+		if ( $includeFees && $tot !== null && $nights > 0 ) {
+			$pn = $tot / $nights;
+		}
 		$out = '';
 		if ( $pn !== null && $cur !== '' ) {
 			$out .= '<span class="bec-booking-summary__head-amount" data-bec-bsummary-head-amount>' . \esc_html( BookingSummaryViewModelBuilder::formatMoney( $pn, $cur ) ) . '</span>';
@@ -823,6 +832,15 @@ final class BookingSummaryRenderer
 		}
 
 		return $out;
+	}
+
+	/**
+	 * @param array<string, string> $a Shortcode attributes.
+	 */
+	private static function includeFeesFromAtts( array $a ): bool {
+		$raw = \strtolower( \trim( (string) ( $a['include_fees'] ?? '' ) ) );
+
+		return $raw === '1' || $raw === 'yes' || $raw === 'true' || $raw === 'on';
 	}
 
 	/**

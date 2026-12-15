@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.14 — 2026-12-15
+
+- **Shortcodes (`[bec_booking_summary]`)**: Optional **`include_fees`** (`1`, `yes`, `true`, or `on`) changes the header **Per night** price to the summary **Total** divided by nights (room stay plus priced fees such as cleaning). Damage deposit and prepayment stay out. The accommodation line, fee rows, and bottom total are unchanged. Switching rates updates the header the same way. Default remains the room rate per night.
+
 ## 0.4.13 — 2026-12-15
 
 - **Shortcodes (`[bec_quote]`)**: Optional **`include_fees`** (`1`, `yes`, `true`, or `on`) prices from the same total as `[bec_booking_summary]` (room stay plus priced fees such as cleaning). Damage deposit and prepayment stay out. **`price_mode="per_night"`** divides that total by nights; **`price_mode="total"`** shows the full total. Each rate in **`show_rates`** uses that rate’s own fees. Default remains the room stay only. Request-only “From …” prices are unchanged.

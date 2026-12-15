@@ -24,7 +24,8 @@ final class BookingSummaryRateStateBuilder
 		string $providerSlug,
 		array $quote,
 		array $syncPayload,
-		string $taxNoteDefault
+		string $taxNoteDefault,
+		bool $includeFees = false
 	): array {
 		$rates = $quote['rates'] ?? null;
 		if ( ! \is_array( $rates ) || $rates === [] ) {
@@ -64,7 +65,7 @@ final class BookingSummaryRateStateBuilder
 			$checkout     = \is_array( $urlData ) ? $urlData : null;
 			$snap         = [
 				'selected_rate_id' => (string) ( $vm['selected_rate_id'] ?? $rid ),
-				'head_html'        => BookingSummaryRenderer::getHeadPriceBlockInnerHtml( $vm ),
+				'head_html'        => BookingSummaryRenderer::getHeadPriceBlockInnerHtml( $vm, $includeFees ),
 				'breakdown_html'   => BookingSummaryRenderer::getBreakdownInnerHtml( $vm, $cur ),
 				'accordions_html'  => BookingSummaryRenderer::getAccordionsInnerHtml( $vm ),
 				'bar_html'         => BookingSummaryRenderer::getBarAmountSpanHtml( $vm ),
