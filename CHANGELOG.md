@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.13 — 2026-12-15
+
+- **Shortcodes (`[bec_quote]`)**: Optional **`include_fees`** (`1`, `yes`, `true`, or `on`) prices from the same total as `[bec_booking_summary]` (room stay plus priced fees such as cleaning). Damage deposit and prepayment stay out. **`price_mode="per_night"`** divides that total by nights; **`price_mode="total"`** shows the full total. Each rate in **`show_rates`** uses that rate’s own fees. Default remains the room stay only. Request-only “From …” prices are unchanged.
+
 ## 0.4.12 — 2026-10-07
 
 - **Kross — hide from booking engine**: Sync room-type **`hide_be`** from **`/v5/rooms/get-room-types`**. Units with **`hide_be`** true are stored as **draft** `bec_unit` posts, and linked translations follow that status; clearing the flag publishes the same post on the next sync. Title, content, gallery, and meta still update while the unit is hidden. Public listings and single unit URLs only load published posts, so a hidden unit drops off the booking engine and stays visible under Drafts in wp-admin. Units excluded by the booking-engine checklist, and units with sync disabled, are unchanged. Test mode marks **Demo Loft Studio** (`9105`) with **`hide_be`** true.

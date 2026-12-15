@@ -12,6 +12,7 @@ use BookingEngineConnector\Formatting\MoneyFormatter;
 use BookingEngineConnector\Fallback\FallbackRenderer;
 use BookingEngineConnector\Fallback\FallbackService;
 use BookingEngineConnector\PostTypes\UnitPostType;
+use BookingEngineConnector\Search\CanonicalQuote;
 use BookingEngineConnector\Search\QuoteService;
 use BookingEngineConnector\Search\SearchContext;
 use BookingEngineConnector\Providers\Kross\KrossUnitFieldResolver;
@@ -299,10 +300,12 @@ final class ShortcodeRegistry
 	 * Quote shortcode: price for the current search context on a unit.
 	 *
 	 * Attributes: unit_id, show_rates (never default|always|auto),
-	 * price_mode (total|per_night),
+	 * price_mode (total|per_night), include_fees (0|1|yes|true|on),
 	 * currency_display (code|symbol), currency_position (before|after),
 	 * decimals (0–4), decimal_sep, thousands_sep, number_style (locale|eu|us).
 	 * Defaults: symbol after the amount, EU number style (e.g. 1.234,56 €); optional rate list hidden (use show_rates).
+	 * include_fees off uses the room stay. When on, the amount is the booking-summary total
+	 * (stay plus priced fees; damage deposit and prepayment stay out). price_mode still divides by nights.
 	 */
 	public static function renderQuote($atts = []): string
 	{
@@ -311,6 +314,7 @@ final class ShortcodeRegistry
 				'unit_id'           => '0',
 				'show_rates'        => 'never',
 				'price_mode'        => 'total',
+				'include_fees'      => '',
 				'currency_display'  => '',
 				'currency_position' => '',
 				'decimals'          => '',
@@ -394,8 +398,9 @@ final class ShortcodeRegistry
 
 		$formatOptions = self::quoteMoneyFormatOptionsFromAtts($a);
 		$priceMode     = self::quotePriceModeFromAtts($a);
+		$feeContext    = self::quoteIncludeFeesFromAtts($a) ? self::quoteFeeContext($postId) : null;
 
-		$text = self::defaultQuoteShortcodeText($quote, $available, $ctx, $formatOptions, $priceMode);
+		$text = self::defaultQuoteShortcodeText($quote, $available, $ctx, $formatOptions, $priceMode, $postId, $feeContext);
 		$text = (string) \apply_filters('bec_shortcode_quote_text', $text, $quote, $postId, $ctx);
 
 		$quoteClass = 'bec-shortcode-quote';
@@ -408,7 +413,7 @@ final class ShortcodeRegistry
 		$html = '<p class="' . \esc_attr($quoteClass) . '">' . \esc_html($text) . '</p>';
 
 		if ($appendRatesList) {
-			$html .= self::renderQuoteRatesListHtml($quote, $formatOptions, $ctx, $priceMode);
+			$html .= self::renderQuoteRatesListHtml($quote, $formatOptions, $ctx, $priceMode, $postId, $feeContext);
 		}
 
 		return (string) \apply_filters('bec_shortcode_quote_html', $html, $quote, $postId, $ctx);
@@ -483,15 +488,49 @@ final class ShortcodeRegistry
 	}
 
 	/**
+	 * @param array<string, string> $a Shortcode attributes from renderQuote().
+	 */
+	private static function quoteIncludeFeesFromAtts(array $a): bool
+	{
+		$raw = \strtolower(\trim((string) ($a['include_fees'] ?? '')));
+
+		return $raw === '1' || $raw === 'yes' || $raw === 'true' || $raw === 'on';
+	}
+
+	/**
+	 * Provider slug and stored unit payload used to price fees the same way as the booking summary.
+	 *
+	 * @return array{provider_slug: string, sync_payload: array<string, mixed>}
+	 */
+	private static function quoteFeeContext(int $postId): array
+	{
+		$slug = (string) \get_post_meta($postId, 'bec_provider_slug', true);
+		if ($slug === '') {
+			$slug = ProviderRegistry::getActiveSlug();
+		}
+
+		$syncJson    = (string) \get_post_meta($postId, 'bec_sync_payload', true);
+		$syncPayload = $syncJson !== '' ? (SyncPayloadEncoder::decodeStored($syncJson) ?? []) : [];
+
+		return [
+			'provider_slug' => $slug,
+			'sync_payload'  => $syncPayload,
+		];
+	}
+
+	/**
 	 * @param array<string, mixed> $quote
 	 * @param array<string, mixed> $formatOptions
+	 * @param array{provider_slug: string, sync_payload: array<string, mixed>}|null $feeContext
 	 */
 	private static function defaultQuoteShortcodeText(
 		array $quote,
 		bool $available,
 		SearchContext $ctx,
 		array $formatOptions,
-		string $priceMode = 'total'
+		string $priceMode = 'total',
+		int $postId = 0,
+		?array $feeContext = null
 	): string {
 		if (! $available) {
 			return \__('No availability for these dates.', 'booking-engine-connector');
@@ -503,8 +542,12 @@ final class ShortcodeRegistry
 		}
 
 		$currency = \trim((string) ($quote['price']['currency'] ?? ''));
-		$amount   = self::quoteDisplayAmount((float) $priceAmount, $priceMode, $ctx);
-		$money    = MoneyFormatter::format($amount, $currency, $formatOptions);
+		$base     = (float) $priceAmount;
+		if ($feeContext !== null) {
+			$base = self::quoteGrandTotalOrStay($base, $quote, $ctx, $postId, $feeContext);
+		}
+		$amount = self::quoteDisplayAmount($base, $priceMode, $ctx);
+		$money  = MoneyFormatter::format($amount, $currency, $formatOptions);
 
 		$rates = $quote['rates'] ?? [];
 		$n     = \is_array($rates) ? \count($rates) : 0;
@@ -536,14 +579,46 @@ final class ShortcodeRegistry
 	}
 
 	/**
+	 * Booking-summary grand total (stay plus priced extra lines). Falls back to the room stay.
+	 *
+	 * @param array<string, mixed> $quote Quote already selected for $ctx.
+	 * @param array{provider_slug: string, sync_payload: array<string, mixed>} $feeContext
+	 */
+	private static function quoteGrandTotalOrStay(
+		float $stayAmount,
+		array $quote,
+		SearchContext $ctx,
+		int $postId,
+		array $feeContext
+	): float {
+		$vm = BookingSummaryViewModelBuilder::build(
+			$postId,
+			$ctx,
+			$feeContext['provider_slug'],
+			$quote,
+			$feeContext['sync_payload'],
+			''
+		);
+		$total = $vm['total'] ?? null;
+		if (! \is_numeric($total)) {
+			return $stayAmount;
+		}
+
+		return (float) $total;
+	}
+
+	/**
 	 * @param array<string, mixed> $quote
 	 * @param array<string, mixed> $formatOptions
+	 * @param array{provider_slug: string, sync_payload: array<string, mixed>}|null $feeContext
 	 */
 	private static function renderQuoteRatesListHtml(
 		array $quote,
 		array $formatOptions,
 		SearchContext $ctx,
-		string $priceMode = 'total'
+		string $priceMode = 'total',
+		int $postId = 0,
+		?array $feeContext = null
 	): string {
 		$rates = $quote['rates'] ?? [];
 		if (! \is_array($rates) || $rates === []) {
@@ -567,7 +642,13 @@ final class ShortcodeRegistry
 			$cur = isset($r['currency']) && $r['currency'] !== null ? (string) $r['currency'] : '';
 			$line = '';
 			if (\is_numeric($amt)) {
-				$displayAmt = self::quoteDisplayAmount((float) $amt, $priceMode, $ctx);
+				$base = (float) $amt;
+				if ($feeContext !== null && $id !== '') {
+					$rateCtx   = $ctx->withRateId($id);
+					$rateQuote = CanonicalQuote::applySelectionForContext($quote, $rateCtx);
+					$base      = self::quoteGrandTotalOrStay($base, $rateQuote, $rateCtx, $postId, $feeContext);
+				}
+				$displayAmt = self::quoteDisplayAmount($base, $priceMode, $ctx);
 				$line       = MoneyFormatter::format($displayAmt, $cur, $formatOptions);
 			}
 			$classes = 'bec-shortcode-quote__rate';
